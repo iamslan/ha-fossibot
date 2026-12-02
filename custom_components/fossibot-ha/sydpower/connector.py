@@ -31,6 +31,8 @@ from .const import (
     DEFAULT_MQTT_PORT,
     MODBUS_READ_COUNT,
     MODBUS_MAX_READ_COUNT,
+    MODBUS_RESPONSE_TIMEOUT,
+    MODBUS_REQUEST_GAP,
 )
 
 COMMANDS = {
@@ -67,6 +69,7 @@ class SydpowerConnector:
         self.devices = {}
         self.on_device_list = None
         self.on_device_available = None
+        self.on_sensor_push = None
         self._connection_lock = asyncio.Lock()
         self._io_lock = asyncio.Lock()
         self._reconnect_task = None
@@ -211,6 +214,7 @@ class SydpowerConnector:
                 client = MQTTClient(self.loop)
                 client.on_disconnect_callback = self._handle_mqtt_disconnect
                 client.on_device_state_callback = self._handle_device_state
+                client.on_sensor_frame = self._handle_sensor_frame
                 client.seed_protocols(
                     {
                         mac: record["protocolProfile"]
@@ -303,7 +307,7 @@ class SydpowerConnector:
         try:
             await asyncio.wait_for(
                 asyncio.gather(*(event.wait() for event in events.values())),
-                timeout=5,
+                timeout=MODBUS_RESPONSE_TIMEOUT,
             )
         except asyncio.TimeoutError:
             pass
@@ -313,12 +317,22 @@ class SydpowerConnector:
             if event.is_set() and client.responses.get((mac, func))
         }
 
+    def _handle_sensor_frame(self, device_mac, update):
+        """Forward a fresh input-register frame the station pushed on its own."""
+        if device_mac not in self.devices:
+            return
+        self.devices[device_mac].update(update)
+        self._last_successful_communication = time.time()
+        if self.on_sensor_push:
+            self.on_sensor_push(device_mac, self.devices[device_mac].copy())
+
     async def _poll_devices(self):
         client = self.mqtt_client
         if not client or not client.connected.is_set():
             return {}
         fresh = {}
         settings = await self._request_responses(client, 3)
+        await asyncio.sleep(MODBUS_REQUEST_GAP)
         sensors = await self._request_responses(client, 4)
         for mac in self.devices:
             self.devices[mac].update(settings.get(mac, {}))

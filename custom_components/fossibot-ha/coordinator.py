@@ -44,6 +44,7 @@ class FossibotDataUpdateCoordinator(DataUpdateCoordinator):
             mqtt_username=config.get(CONF_MQTT_USERNAME, ""),
         )
         self.connector.on_device_available = self._device_available
+        self.connector.on_sensor_push = self._sensor_pushed
         self._shutdown_event = asyncio.Event()
         self._reconnection_task = None
         self._reconnection_in_progress = False
@@ -56,6 +57,24 @@ class FossibotDataUpdateCoordinator(DataUpdateCoordinator):
             self.hass.async_create_background_task(
                 self.async_request_refresh(), name="fossibot_device_available"
             )
+
+    @callback
+    def _sensor_pushed(self, device_mac, device_data):
+        """Show telemetry the station pushes between polls.
+
+        Listeners are updated without async_set_updated_data so the poll
+        timer is not reset: the poll still refreshes the settings and decides
+        availability.
+        """
+        if (
+            self._shutdown_event.is_set()
+            or not self.last_update_success
+            or self.data is None
+            or device_mac not in self.data
+        ):
+            return
+        self.data = {**self.data, device_mac: device_data}
+        self.async_update_listeners()
 
     async def _async_update_data(self):
         if self._shutdown_event.is_set():
@@ -109,6 +128,7 @@ class FossibotDataUpdateCoordinator(DataUpdateCoordinator):
         self._shutdown_event.set()
         await super().async_shutdown()
         self.connector.on_device_available = None
+        self.connector.on_sensor_push = None
         if self._reconnection_task and not self._reconnection_task.done():
             self._reconnection_task.cancel()
             await asyncio.gather(self._reconnection_task, return_exceptions=True)
