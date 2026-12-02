@@ -119,6 +119,9 @@ class _DataUpdateCoordinator:
         if not self.last_update_success:
             raise _ConfigEntryNotReady
 
+    def async_update_listeners(self):
+        self.listener_updates = getattr(self, "listener_updates", 0) + 1
+
     async def async_shutdown(self):
         self.base_shutdown_called = True
 

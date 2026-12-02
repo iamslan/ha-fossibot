@@ -281,8 +281,10 @@ the station has not answered a poll yet, the command is sent as before.
 | Wi-Fi Upload Interval | 5 – 3600 | s | How often the device pushes data by itself |
 | Low Battery Notification Threshold | 0 – 100 | % | Alert threshold |
 
-Home Assistant also polls every 30 s independently of the upload interval, so
-the two together decide how fresh the data is.
+Sensor frames the station pushes on that interval reach Home Assistant as soon
+as they arrive, so a short interval (e.g. 5 s) gives near-live power readings.
+Home Assistant still polls every 30 s to refresh the settings and to decide
+whether the station is available.
 
 ## Writing to your device
 

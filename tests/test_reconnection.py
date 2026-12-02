@@ -76,6 +76,7 @@ class FakeBroker:
         self.published = []
         self.on_disconnect_callback = None
         self.on_device_state_callback = None
+        self.on_sensor_frame = None
 
     async def connect(self, *args):
         await asyncio.sleep(0)
@@ -175,6 +176,7 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
             ("APIClient", FakeCloud),
             ("MQTTClient", FakeBroker),
             ("SmartLogger", lambda name: logger),
+            ("MODBUS_REQUEST_GAP", 0),
         ):
             patcher = patch.object(connector_module, name, replacement)
             patcher.start()
@@ -385,6 +387,57 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         await self.original_wait_for(c._handle_device_state(MAC, True), 0.1)
         self.assertEqual(calls, ["local_refresh"])
         self.assertEqual(len(c._background_tasks), 1)
+
+    def coordinator(self):
+        co = Coordinator(FakeHass(), {"api_token": "test", "mqtt_host": "test"}, None)
+        self.connectors.append(co.connector)
+        co.connector.devices = Connector.device_descriptors({MAC: {}})
+        return co
+
+    async def test_poll_waits_long_enough_for_slow_station(self):
+        timeouts = []
+
+        async def recording_wait(awaitable, timeout):
+            timeouts.append(timeout)
+            return await self.original_wait_for(awaitable, min(timeout, 0.03))
+
+        c = self.connector()
+        with patch.object(asyncio, "wait_for", recording_wait):
+            await c.get_data()
+        self.assertIn(connector_module.MODBUS_RESPONSE_TIMEOUT, timeouts)
+        self.assertGreaterEqual(connector_module.MODBUS_RESPONSE_TIMEOUT, 10)
+
+    async def test_pushed_sensor_frame_reaches_entities_between_polls(self):
+        co = self.coordinator()
+        await co.async_request_refresh()
+        co.connector.mqtt_client.on_sensor_frame(MAC, {"soc": 91.5})
+        self.assertEqual(co.data[MAC]["soc"], 91.5)
+        self.assertEqual(co.data[MAC]["acOutput"], True)
+        self.assertEqual(co.listener_updates, 1)
+
+    async def test_pushed_frame_does_not_revive_station_after_failed_poll(self):
+        co = self.coordinator()
+        await co.async_request_refresh()
+        FakeBroker.station_online = False
+        await co.async_request_refresh()
+        co.connector.mqtt_client.on_sensor_frame(MAC, {"soc": 91.5})
+        self.assertFalse(co.last_update_success)
+        self.assertFalse(hasattr(co, "listener_updates"))
+
+    async def test_pushed_frame_for_unknown_station_is_ignored(self):
+        co = self.coordinator()
+        await co.async_request_refresh()
+        co.connector.mqtt_client.on_sensor_frame(OTHER, {"soc": 10})
+        self.assertNotIn(OTHER, co.data)
+        self.assertFalse(hasattr(co, "listener_updates"))
+
+    async def test_only_input_frames_are_forwarded_as_pushes(self):
+        client = mqtt_client_module.MQTTClient(asyncio.get_running_loop())
+        pushed = []
+        client.on_sensor_frame = lambda mac, update: pushed.append((mac, update))
+        await client._update_device_data(MAC, {"acOutput": True}, 3)
+        await client._update_device_data(MAC, {"soc": 50}, 4)
+        self.assertEqual(pushed, [(MAC, {"soc": 50})])
 
     async def test_offline_poll_does_not_start_coordinator_reconnection(self):
         h = FakeHass()

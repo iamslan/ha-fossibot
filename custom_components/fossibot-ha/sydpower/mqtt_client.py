@@ -68,6 +68,7 @@ class MQTTClient:
         # Callbacks
         self.on_disconnect_callback: Optional[Callable] = None
         self.on_device_state_callback: Optional[Callable] = None
+        self.on_sensor_frame: Optional[Callable] = None
 
     async def connect(
         self,
@@ -360,6 +361,8 @@ class MQTTClient:
             self.response_events.setdefault(key, asyncio.Event()).set()
             self._last_successful_communication = time.time()
             self.data_updated.set()
+            if func == 4 and self.on_sensor_frame:
+                self.on_sensor_frame(device_mac, device_update)
             self._logger.debug(
                 "Device %s total: %d fields accumulated",
                 device_mac,

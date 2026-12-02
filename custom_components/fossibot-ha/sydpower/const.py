@@ -26,6 +26,11 @@ REGISTER_MODBUS_ADDRESS = 17
 MODBUS_READ_COUNT = 80
 MODBUS_MAX_READ_COUNT = 100
 
+# Stations on Wi-Fi answer a read in up to ~8.5 s (issue #45). The gap between
+# the holding and input reads restores the v3.0.1 pacing.
+MODBUS_RESPONSE_TIMEOUT = 10
+MODBUS_REQUEST_GAP = 1.0
+
 # ---------------------------------------------------------------------------
 # Holding registers (function 03) — settings / device identity
 # Source: Inverter-Protocol-V0.docx section 3.1
