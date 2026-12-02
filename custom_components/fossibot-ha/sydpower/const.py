@@ -30,6 +30,9 @@ MODBUS_MAX_READ_COUNT = 100
 # the holding and input reads restores the v3.0.1 pacing.
 MODBUS_RESPONSE_TIMEOUT = 10
 MODBUS_REQUEST_GAP = 1.0
+# Consecutive polls a station may miss before its entities go unavailable.
+# A station that published "offline", or never answered, gets no grace.
+MODBUS_TOLERATED_MISSED_POLLS = 1
 
 # ---------------------------------------------------------------------------
 # Holding registers (function 03) — settings / device identity

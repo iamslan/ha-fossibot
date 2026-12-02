@@ -33,6 +33,7 @@ from .const import (
     MODBUS_MAX_READ_COUNT,
     MODBUS_RESPONSE_TIMEOUT,
     MODBUS_REQUEST_GAP,
+    MODBUS_TOLERATED_MISSED_POLLS,
 )
 
 COMMANDS = {
@@ -76,6 +77,13 @@ class SydpowerConnector:
         self._background_tasks = set()
         self._online_announced = set()
         self._saved_descriptors = {}
+        # Availability grace (#45): stations that sent live telemetry, how
+        # many polls in a row each has missed since, and a per-station count
+        # of input frames so a push between polls counts as a reply.
+        self._live = set()
+        self._missed_polls = {}
+        self._input_frames = {}
+        self._input_frames_at_poll = {}
         self._discovery_refreshed = False
         self._closing = False
         self._last_successful_communication = 0
@@ -260,6 +268,9 @@ class SydpowerConnector:
         # a fresh read; an online marker is never accepted as telemetry.
         if online and self.on_device_available:
             self.on_device_available()
+        if not online:
+            # The station said it is gone: no grace for its last readings.
+            self._live.discard(device_mac)
         self._schedule_platform_state(device_mac, online)
 
     def _schedule_platform_state(self, device_mac, online):
@@ -323,6 +334,7 @@ class SydpowerConnector:
             return
         self.devices[device_mac].update(update)
         self._last_successful_communication = time.time()
+        self._input_frames[device_mac] = self._input_frames.get(device_mac, 0) + 1
         if self.on_sensor_push:
             self.on_sensor_push(device_mac, self.devices[device_mac].copy())
 
@@ -338,14 +350,39 @@ class SydpowerConnector:
             self.devices[mac].update(settings.get(mac, {}))
             # A settings reply, retained packet or another device's reply
             # cannot make stale SoC/power available again.
+            frames = self._input_frames.get(mac, 0)
+            pushed = frames != self._input_frames_at_poll.get(mac, 0)
+            self._input_frames_at_poll[mac] = frames
             if mac in sensors:
                 self.devices[mac].update(sensors[mac])
                 fresh[mac] = self.devices[mac].copy()
                 self._last_successful_communication = time.time()
+                self._live.add(mac)
+                self._missed_polls[mac] = 0
                 # A non-retained online marker may have been published while
                 # HA was stopped. A fresh input reply is also online evidence.
                 if mac not in self._online_announced:
                     self._schedule_platform_state(mac, True)
+                continue
+            if mac not in self._live:
+                continue
+            if pushed:
+                # No reply to this read, but the station pushed (or answered
+                # late) since the last poll: its values are still live.
+                self._missed_polls[mac] = 0
+            else:
+                self._missed_polls[mac] = self._missed_polls.get(mac, 0) + 1
+            if self._missed_polls[mac] <= MODBUS_TOLERATED_MISSED_POLLS:
+                # One lost reply on Wi-Fi is routine; keep the values from
+                # at most one scan interval ago instead of flapping.
+                self._logger.debug(
+                    "%s missed a poll (%d in a row), keeping its last values",
+                    mac,
+                    self._missed_polls[mac],
+                )
+                fresh[mac] = self.devices[mac].copy()
+            else:
+                self._live.discard(mac)
         if self.on_device_list:
             # A newly learned register profile is worth keeping for a start
             # with the station off.
