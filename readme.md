@@ -284,7 +284,10 @@ the station has not answered a poll yet, the command is sent as before.
 Sensor frames the station pushes on that interval reach Home Assistant as soon
 as they arrive, so a short interval (e.g. 5 s) gives near-live power readings.
 Home Assistant still polls every 30 s to refresh the settings and to decide
-whether the station is available.
+whether the station is available. A station that answers neither one poll nor
+pushes anything in between keeps its last values for that one interval, since
+a lost reply on Wi-Fi is routine. It goes `unavailable` after a second missed
+poll, or at once if it publishes that it went offline.
 
 ## Writing to your device
 

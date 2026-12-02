@@ -323,6 +323,8 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(MAC, await c.get_data())
         old = c.mqtt_client
         FakeBroker.station_online = False
+        # One missed poll is tolerated (#45); the second one is not.
+        self.assertIn(MAC, await c.get_data())
         self.assertEqual(await c.get_data(), {})
         self.assertTrue(await c.reconnect())
         self.assertIs(c.mqtt_client, old)
@@ -341,6 +343,30 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         c = self.connector()
         await c.get_data()
         FakeBroker.settings_only = True
+        await c.get_data()  # tolerated miss
+        self.assertEqual(await c.get_data(), {})
+
+    async def test_never_answered_station_gets_no_grace(self):
+        c = self.connector()
+        FakeBroker.station_online = False
+        self.assertEqual(await c.get_data(), {})
+
+    async def test_offline_marker_ends_grace_immediately(self):
+        c = self.connector()
+        await c.get_data()
+        FakeBroker.station_online = False
+        await c._handle_device_state(MAC, False)
+        self.assertEqual(await c.get_data(), {})
+
+    async def test_push_between_polls_counts_as_reply(self):
+        c = self.connector()
+        await c.get_data()
+        FakeBroker.station_online = False
+        for _ in range(3):
+            c._handle_sensor_frame(MAC, {"soc": 70})
+            data = await c.get_data()
+            self.assertEqual(data[MAC]["soc"], 70)
+        self.assertEqual(await c.get_data(), {MAC: c.devices[MAC]})
         self.assertEqual(await c.get_data(), {})
 
     async def test_other_device_or_function_cannot_complete_requested_read(self):
