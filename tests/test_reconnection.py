@@ -507,6 +507,43 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         await integration_module.async_unload_entry(h, entry)
         self.assertTrue(co.base_shutdown_called)
 
+    async def test_setup_registers_station_asleep_while_another_answers(self):
+        FakeStore.value = Connector.device_descriptors({MAC: {}, OTHER: {}})
+        FakeCloud.fail_discovery = True
+        FakeBroker.offline_macs = {OTHER}
+        # The sleeping station uses up the whole response window, so give
+        # the poll a short real window instead of the global fast timeout.
+        self.fast_wait_patch.stop()
+        timeout = patch.object(connector_module, "MODBUS_RESPONSE_TIMEOUT", 0.02)
+        timeout.start()
+        self.addCleanup(timeout.stop)
+        try:
+            await self._check_station_asleep_at_setup()
+        finally:
+            self.fast_wait_patch.start()
+
+    async def _check_station_asleep_at_setup(self):
+        h = FakeHass()
+        entry = types.SimpleNamespace(
+            entry_id="test-entry", data={"api_token": "test", "mqtt_host": "test"}
+        )
+        self.assertTrue(await integration_module.async_setup_entry(h, entry))
+        co = h.data["fossibot"]["test-entry"]
+        self.connectors.append(co.connector)
+        self.assertTrue(co.last_update_success)
+        # The sleeping station is registered, so platforms create its
+        # entities, but it has no readings and is not shown as available.
+        self.assertEqual(co.data[OTHER], {})
+        self.assertTrue(co.data[MAC])
+        entity_module = importlib.import_module("fossibot_ha.entity")
+        self.assertFalse(entity_module.FossibotEntity(co, OTHER).available)
+        self.assertTrue(entity_module.FossibotEntity(co, MAC).available)
+        FakeBroker.offline_macs = set()
+        await co.async_request_refresh()
+        self.assertTrue(co.data[OTHER])
+        self.assertTrue(entity_module.FossibotEntity(co, OTHER).available)
+        await integration_module.async_unload_entry(h, entry)
+
     async def test_shutdown_cancels_shared_recovery(self):
         c = self.connector()
         FakeBroker.fail_connect = True
