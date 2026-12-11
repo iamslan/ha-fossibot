@@ -126,9 +126,23 @@ class _DataUpdateCoordinator:
         self.base_shutdown_called = True
 
 
+class _CoordinatorEntity:
+    """Minimal entity host: available follows the last refresh, as in HA."""
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+
+    @property
+    def available(self):
+        return self.coordinator.last_update_success
+
+
 sys.modules[
     "homeassistant.helpers.update_coordinator"
 ].DataUpdateCoordinator = _DataUpdateCoordinator
+sys.modules[
+    "homeassistant.helpers.update_coordinator"
+].CoordinatorEntity = _CoordinatorEntity
 sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed = _UpdateFailed
 sys.modules["homeassistant.exceptions"].ConfigEntryNotReady = _ConfigEntryNotReady
 

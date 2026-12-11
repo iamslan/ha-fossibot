@@ -61,8 +61,12 @@ class FossibotEntity(CoordinatorEntity):
 
     @property
     def available(self) -> bool:
-        """Return True if the device is present in coordinator data."""
-        return super().available and self._device_id in self.coordinator.data
+        """Return True if the device has fresh readings in coordinator data.
+
+        A station known only by its saved identity has an empty entry, so its
+        entities exist but stay unavailable until it answers.
+        """
+        return super().available and bool(self.coordinator.data.get(self._device_id))
 
     @property
     def device_info(self):

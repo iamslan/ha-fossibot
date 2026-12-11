@@ -51,6 +51,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except BaseException:
         await coordinator.async_shutdown()
         raise
+    else:
+        # A station asleep at setup is missing from a refresh that another
+        # station answered. Register its identity too, so the platforms
+        # create its entities; they stay unavailable until it answers (#49).
+        coordinator.data = {
+            **{mac: {} for mac in coordinator.connector.devices},
+            **coordinator.data,
+        }
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
 
